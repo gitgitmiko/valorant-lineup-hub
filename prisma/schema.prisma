@@ -1,0 +1,211 @@
+// Valorant Lineup Hub — Production Prisma Schema
+// V1 MVP + extension points for V2-V4
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────
+// Enums
+// ─────────────────────────────────────────────
+
+enum LineupType {
+  SMOKE
+  MOLLY
+  FLASH
+  RECON
+  ONE_WAY
+  WALL
+  TRAP
+  ULTIMATE
+  CROSSHAIR
+  STRATEGY
+  OTHER
+}
+
+enum Side {
+  ATTACK
+  DEFENSE
+  BOTH
+  UNKNOWN
+}
+
+enum Difficulty {
+  EASY
+  MEDIUM
+  HARD
+  UNKNOWN
+}
+
+enum VideoStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum AgentRole {
+  CONTROLLER
+  DUELIST
+  INITIATOR
+  SENTINEL
+}
+
+// ─────────────────────────────────────────────
+// Reference data
+// ─────────────────────────────────────────────
+
+model Agent {
+  id        String    @id @default(uuid()) @db.Uuid
+  slug      String    @unique
+  name      String
+  role      AgentRole
+  iconUrl   String?   @map("icon_url")
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+
+  lineupVideos LineupVideo[]
+
+  @@index([slug])
+  @@map("agents")
+}
+
+model Map {
+  id        String   @id @default(uuid()) @db.Uuid
+  slug      String   @unique
+  name      String
+  imageUrl  String?  @map("image_url")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  lineupVideos LineupVideo[]
+
+  @@index([slug])
+  @@map("maps")
+}
+
+model Creator {
+  id              String   @id @default(uuid()) @db.Uuid
+  youtubeChannelId String  @unique @map("youtube_channel_id")
+  name            String
+  thumbnailUrl    String?  @map("thumbnail_url")
+  subscriberCount Int?     @map("subscriber_count")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  lineupVideos LineupVideo[]
+
+  @@index([youtubeChannelId])
+  @@map("creators")
+}
+
+model Tag {
+  id        String   @id @default(uuid()) @db.Uuid
+  slug      String   @unique
+  name      String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  lineupVideos LineupVideoTag[]
+
+  @@map("tags")
+}
+
+// ─────────────────────────────────────────────
+// Core entity — metadata only, no video files
+// ─────────────────────────────────────────────
+
+model LineupVideo {
+  id              String      @id @default(uuid()) @db.Uuid
+  youtubeVideoId  String      @unique @map("youtube_video_id")
+  title           String
+  description     String?     @db.Text
+  thumbnailUrl    String      @map("thumbnail_url")
+  embedUrl        String      @map("embed_url")
+  watchUrl        String      @map("watch_url")
+  durationSeconds Int?        @map("duration_seconds")
+  viewCount       Int         @default(0) @map("view_count")
+  likeCount       Int         @default(0) @map("like_count")
+  lineupType      LineupType  @default(OTHER) @map("lineup_type")
+  side            Side        @default(UNKNOWN)
+  difficulty      Difficulty  @default(UNKNOWN)
+  status          VideoStatus @default(APPROVED)
+  classifierScore Float?      @map("classifier_score")
+  publishedAt     DateTime?   @map("published_at")
+  ingestedAt      DateTime    @default(now()) @map("ingested_at")
+  createdAt       DateTime    @default(now()) @map("created_at")
+  updatedAt       DateTime    @updatedAt @map("updated_at")
+
+  agentId   String? @map("agent_id") @db.Uuid
+  mapId     String? @map("map_id") @db.Uuid
+  creatorId String? @map("creator_id") @db.Uuid
+
+  agent   Agent?   @relation(fields: [agentId], references: [id], onDelete: SetNull)
+  map     Map?     @relation(fields: [mapId], references: [id], onDelete: SetNull)
+  creator Creator? @relation(fields: [creatorId], references: [id], onDelete: SetNull)
+
+  tags      LineupVideoTag[]
+  favorites Favorite[]
+
+  @@index([agentId, mapId])
+  @@index([lineupType])
+  @@index([publishedAt(sort: Desc)])
+  @@index([viewCount(sort: Desc)])
+  @@index([status])
+  @@index([ingestedAt(sort: Desc)])
+  @@map("lineup_videos")
+}
+
+model LineupVideoTag {
+  lineupVideoId String @map("lineup_video_id") @db.Uuid
+  tagId         String @map("tag_id") @db.Uuid
+
+  lineupVideo LineupVideo @relation(fields: [lineupVideoId], references: [id], onDelete: Cascade)
+  tag         Tag         @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([lineupVideoId, tagId])
+  @@map("lineup_video_tags")
+}
+
+// V2: authenticated favorites
+model User {
+  id        String   @id @default(uuid()) @db.Uuid
+  email     String   @unique
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  favorites Favorite[]
+
+  @@map("users")
+}
+
+model Favorite {
+  id            String   @id @default(uuid()) @db.Uuid
+  userId        String   @map("user_id") @db.Uuid
+  lineupVideoId String   @map("lineup_video_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lineupVideo LineupVideo @relation(fields: [lineupVideoId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, lineupVideoId])
+  @@index([userId])
+  @@map("favorites")
+}
+
+// Track cron runs & quota usage
+model IngestionLog {
+  id           String   @id @default(uuid()) @db.Uuid
+  keyword      String
+  videosFound  Int      @default(0) @map("videos_found")
+  videosSaved  Int      @default(0) @map("videos_saved")
+  errorMessage String?  @map("error_message") @db.Text
+  startedAt    DateTime @default(now()) @map("started_at")
+  completedAt  DateTime? @map("completed_at")
+
+  @@index([startedAt(sort: Desc)])
+  @@map("ingestion_logs")
+}
